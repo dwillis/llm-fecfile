@@ -8,10 +8,11 @@
 
 </div>
 
-llm-fecfile is an [LLM](https://llm.datasette.io/) plugin for analyzing FEC (Federal Election Commission) campaign finance filings. It gives you three ways to work with FEC data from the `llm` command-line tool:
+llm-fecfile is an [LLM](https://llm.datasette.io/) plugin for analyzing FEC (Federal Election Commission) campaign finance filings. It gives you four ways to work with FEC data from the `llm` command-line tool:
 
 - **Fragments** (`-f fec:...`) load a whole filing - or a scoped slice of one - into the prompt, along with instructions and precomputed aggregate tables to help the model reason about it accurately.
 - **Tools** (`--tool FEC`) let the model fetch specific facts (top donors, contributions from a state, a committee's recent filings) on demand, without loading an entire filing into context.
+- **Templates** (`-t fec:...`) package instructions, tools and structured output for common questions.
 - **CLI commands** (`llm fec search`, `llm fec filings`) help you find committee IDs and filing IDs from the FEC's public API.
 
 ## Installation
@@ -24,7 +25,7 @@ llm install llm-fecfile
 
 ### Which model is used?
 
-This plugin doesn't register any models of its own - it only adds a fragment loader, a toolbox, and CLI commands. Fragments and tools run against whatever model `llm` is already configured to use (`llm models default`), or whichever model you pass with `-m`:
+This plugin doesn't register any models of its own - it only adds a fragment loader, a template loader, a toolbox, and CLI commands. Fragments, templates and tools run against whatever model `llm` is already configured to use (`llm models default`), or whichever model you pass with `-m`:
 
 ```bash
 llm models default          # see your current default
@@ -105,9 +106,55 @@ llm --tool FEC "How much did filing 1896830 raise from California?"
 llm --tool FEC "Find the FEC committee ID for Emily's List and show its recent filings"
 ```
 
-Available tools: `filing_summary`, `top_contributions`, `top_disbursements`, `contributions_from_state`, `contributions_over`, `disbursements_by_purpose`, `schedule_counts`, `search_committees`, `committee_filings`.
+Available tools: `filing_summary`, `top_contributions`, `top_disbursements`, `contributions_from_state`, `contributions_over`, `disbursements_by_purpose`, `shared_expenses`, `search_contributions`, `search_payments`, `schedule_counts`, `search_committees`, `committee_filings`.
+
+`search_contributions` and `search_payments` filter by name, amount and date range, plus state and city for contributions or purpose for payments. `search_payments` covers Schedules B, E and H4 together.
 
 **Fragments vs. tools:** use a fragment when you want the model to reason over the whole filing (or a whole schedule) in context. Use tools when the filing is huge, you only need a targeted answer, or you're comparing/searching across multiple filings or committees.
+
+## Templates
+
+Templates bundle instructions with the `FEC` tools, so you don't have to write a prompt or pass `--tool FEC`:
+
+```bash
+llm -t fec:analyze -f fec:1896830
+llm -t fec:donors -f fec:1896830/summary
+llm -t fec:spending -f fec:1896830/summary "Only travel and lodging"
+```
+
+| Template | What you get |
+|---|---|
+| `fec:analyze` | A plain-language analysis of the filing |
+| `fec:donors` | The largest contributions, as JSON |
+| `fec:spending` | The largest disbursements, independent expenditures and shared operating expenses, as JSON |
+| `fec:flags` | Aspects of the filing worth a closer look, as JSON. These are leads to check, not findings |
+
+The JSON templates return an object with one list (`donors`, `payments` or `flags`), and each row includes the `filing_id` it came from.
+
+Templates need a model that supports tools, and all but `fec:analyze` also need one that supports schemas. `llm models --tools --schemas` lists models with both. When you continue a conversation with `llm -c`, pass the template again: `-c` keeps the tools but not the template's instructions or schema.
+
+### Saving answers to a database
+
+`llm` logs every response, so you can collect the rows from past `fec:donors` answers and load them into SQLite with [sqlite-utils](https://sqlite-utils.datasette.io/) (`pip install sqlite-utils`):
+
+```bash
+llm logs -n 0 --schema t:fec:donors --data-key donors --data-array --data-ids \
+  | sqlite-utils insert fec.db donors - --truncate
+```
+
+- `-n 0` includes every logged answer. Without it, you only get the most recent ones.
+- `--data-ids` adds a `response_id` and `conversation_id` to each row, so you can trace a figure back to the answer it came from.
+- `--truncate` empties the `donors` table first, so you can rerun the command without adding the same rows twice. Leave it off if the table holds anything you want to keep.
+
+For the other templates, change both the schema and the key:
+
+| Template | Options |
+|---|---|
+| `fec:donors` | `--schema t:fec:donors --data-key donors` |
+| `fec:spending` | `--schema t:fec:spending --data-key payments` |
+| `fec:flags` | `--schema t:fec:flags --data-key flags` |
+
+If you asked overlapping questions about a filing, the same contribution or payment can appear more than once, so check for repeats before adding up amounts.
 
 ## CLI commands
 
@@ -144,6 +191,7 @@ Filings are immutable once posted - an amendment gets its own filing ID - so onc
 - **Schedule C**: Loans received
 - **Schedule D**: Debts and obligations
 - **Schedule E**: Independent expenditures
+- **Schedule H4**: Operating expenses shared between federal and nonfederal accounts, where party committees often report most of their spending
 
 ## Limitations
 
@@ -167,7 +215,7 @@ pytest
 
 ## Dependencies
 
-This plugin requires Python 3.9 or greater, and depends on:
+This plugin requires Python 3.11 or greater, and depends on:
 
 - [llm](https://llm.datasette.io/): The LLM command-line tool, fragments, and tools system
 - [fecfile](https://github.com/esonderegger/fecfile): Python library for parsing FEC filings

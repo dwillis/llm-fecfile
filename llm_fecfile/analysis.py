@@ -48,7 +48,11 @@ def format_date(date_obj):
         return None
     try:
         if isinstance(date_obj, str):
-            return date_obj.split(" ")[0]
+            date_text = date_obj.split(" ")[0]
+            if len(date_text) == 8 and date_text.isdigit():
+                # fecfile leaves some schedules' dates (e.g. H4) as YYYYMMDD
+                return f"{date_text[:4]}-{date_text[4:6]}-{date_text[6:]}"
+            return date_text
         if hasattr(date_obj, "date"):
             return str(date_obj.date())
         if hasattr(date_obj, "strftime"):
@@ -56,6 +60,15 @@ def format_date(date_obj):
         return str(date_obj)
     except (ValueError, TypeError, AttributeError):
         return None
+
+
+def to_amount(value):
+    """Convert an amount to a float. fecfile parses amounts on Schedules A, B,
+    D and E but leaves others (e.g. H4) as strings."""
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def calculate_coverage_days(from_date, through_date):
@@ -80,6 +93,11 @@ def contributor_name(contrib):
     if last and first:
         return f"{last}, {first}"
     return last or first or "Not Available"
+
+
+def creditor_name(debt):
+    name = (debt.get("creditor_organization_name") or "").strip()
+    return name or person_name(debt, "creditor")
 
 
 def payee_name(item):
@@ -146,9 +164,10 @@ def format_contributions_table(contributions, limit=10):
         state = contrib.get("contributor_state", "")
         location = f"{city}, {state}" if city and state else state or city or "Not Available"
         location = _truncate(location, 25)
-        data.append([i, name, amount, location])
+        date = format_date(contrib.get("contribution_date")) or "Not Available"
+        data.append([i, name, amount, date, location])
 
-    headers = ["#", "Contributor Name", "Amount", "Location"]
+    headers = ["#", "Contributor Name", "Amount", "Date", "Location"]
     return tabulate(data, headers=headers, tablefmt="simple", numalign="right")
 
 
@@ -170,6 +189,41 @@ def format_disbursements_table(disbursements, limit=10):
         data.append([i, recipient, amount, formatted_date, purpose])
 
     headers = ["#", "Recipient Name", "Amount", "Date", "Purpose"]
+    return tabulate(data, headers=headers, tablefmt="simple", numalign="right")
+
+
+def format_shared_expenses_table(expenses, limit=10):
+    """Schedule H4: operating costs split between federal and nonfederal accounts."""
+    ranked = sorted(expenses, key=lambda x: to_amount(x.get("total_amount")), reverse=True)
+    data = [
+        [
+            i,
+            _truncate(payee_name(e), 30),
+            f"${to_amount(e.get('total_amount')):,.2f}",
+            f"${to_amount(e.get('federal_share')):,.2f}",
+            format_date(e.get("expenditure_date")) or "Not Available",
+            _truncate(e.get("expenditure_purpose_description"), 40),
+        ]
+        for i, e in enumerate(ranked[:limit], 1)
+    ]
+    headers = ["#", "Recipient Name", "Total Amount", "Federal Share", "Date", "Purpose"]
+    return tabulate(data, headers=headers, tablefmt="simple", numalign="right")
+
+
+def format_debts_table(debts, limit=10):
+    ranked = sorted(
+        debts, key=lambda x: to_amount(x.get("balance_at_close_this_period")), reverse=True
+    )
+    data = [
+        [
+            i,
+            _truncate(creditor_name(d), 35),
+            f"${to_amount(d.get('balance_at_close_this_period')):,.2f}",
+            _truncate(d.get("purpose_of_debt_or_obligation"), 40),
+        ]
+        for i, d in enumerate(ranked[:limit], 1)
+    ]
+    headers = ["#", "Creditor/Debtor Name", "Balance at Close", "Purpose"]
     return tabulate(data, headers=headers, tablefmt="simple", numalign="right")
 
 
@@ -210,6 +264,15 @@ def format_itemization_counts_table(itemizations):
     return tabulate(data, headers=["Schedule", "Item Count"], tablefmt="simple", numalign="right")
 
 
+def _top_heading(title, detail, items, limit=20):
+    """Heading that says when a table is partial, so a model knows to look up the rest."""
+    if len(items) > limit:
+        shown = f"{limit} of {len(items):,} records shown, {len(items) - limit:,} NOT shown"
+    else:
+        shown = f"all {len(items):,} records shown"
+    return f"TOP {limit} {title} ({detail}; {shown})"
+
+
 def build_aggregate_tables(filing_info, itemizations):
     """Build the full set of precomputed aggregate tables for a financial filing.
 
@@ -231,7 +294,7 @@ def build_aggregate_tables(filing_info, itemizations):
 
         contributions = itemizations.get("Schedule A", [])
         if contributions:
-            sections.append("TOP 20 CONTRIBUTIONS (Schedule A, by amount, full dataset)")
+            sections.append(_top_heading("CONTRIBUTIONS", "Schedule A, by amount", contributions))
             sections.append("-" * 50)
             sections.append(format_contributions_table(contributions, limit=20))
             sections.append("")
@@ -243,7 +306,7 @@ def build_aggregate_tables(filing_info, itemizations):
 
         disbursements = itemizations.get("Schedule B", [])
         if disbursements:
-            sections.append("TOP 20 DISBURSEMENTS (Schedule B, by amount, full dataset)")
+            sections.append(_top_heading("DISBURSEMENTS", "Schedule B, by amount", disbursements))
             sections.append("-" * 50)
             sections.append(format_disbursements_table(disbursements, limit=20))
             sections.append("")
@@ -255,9 +318,23 @@ def build_aggregate_tables(filing_info, itemizations):
 
         independent_exp = itemizations.get("Schedule E", [])
         if independent_exp:
-            sections.append("TOP 20 INDEPENDENT EXPENDITURES (Schedule E, by amount, full dataset)")
+            sections.append(_top_heading("INDEPENDENT EXPENDITURES", "Schedule E, by amount", independent_exp))
             sections.append("-" * 50)
             sections.append(format_disbursements_table(independent_exp, limit=20))
+            sections.append("")
+
+        shared_expenses = itemizations.get("H4", [])
+        if shared_expenses:
+            sections.append(_top_heading("SHARED OPERATING EXPENSES", "Schedule H4, by amount", shared_expenses))
+            sections.append("-" * 50)
+            sections.append(format_shared_expenses_table(shared_expenses, limit=20))
+            sections.append("")
+
+        debts = itemizations.get("Schedule D", [])
+        if debts:
+            sections.append(_top_heading("DEBTS", "Schedule D, by balance at close", debts))
+            sections.append("-" * 50)
+            sections.append(format_debts_table(debts, limit=20))
             sections.append("")
 
     return "\n".join(sections)

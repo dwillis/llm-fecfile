@@ -95,3 +95,39 @@ def test_build_aggregate_tables_schedule_e(f24_filing):
     output = analysis.build_aggregate_tables(f24_filing["filing"], f24_filing["itemizations"])
     assert "INDEPENDENT EXPENDITURES" in output
     assert "TKO Buying LLC" in output
+
+
+def test_format_date_handles_compact_dates():
+    assert analysis.format_date("20250530") == "2025-05-30"
+
+
+def test_contributions_table_includes_dates(f3x_filing):
+    table = analysis.format_contributions_table(f3x_filing["itemizations"]["Schedule A"])
+    assert "2025-05-14" in table
+
+
+def _aggregate_lines(filing):
+    return analysis.build_aggregate_tables(filing["filing"], filing["itemizations"]).splitlines()
+
+
+def test_aggregates_rank_shared_expenses_numerically(shared_expense_filing):
+    lines = _aggregate_lines(shared_expense_filing)
+    rows = [l for l in lines if any(p in l for p in ("NationBuilder", "Deseret", "Google"))]
+    assert [r.split()[1] for r in rows] == ["NationBuilder", "Deseret", "Google"]
+    assert "$4,398.97" in rows[0] and "2025-05-30" in rows[0] and "Software" in rows[0]
+
+
+def test_aggregates_include_debts(shared_expense_filing):
+    (row,) = [l for l in _aggregate_lines(shared_expense_filing) if "Jones, Maike" in l]
+    assert "$7,333.34" in row and "Payroll" in row
+
+
+def test_partial_table_says_how_many_records_are_missing(f3x_filing):
+    f3x_filing["itemizations"]["Schedule A"] *= 15  # 30 records
+    (heading,) = [l for l in _aggregate_lines(f3x_filing) if l.startswith("TOP 20 CONTRIBUTIONS")]
+    assert "20 of 30 records shown, 10 NOT shown" in heading
+
+
+def test_complete_table_says_all_records_are_shown(f3x_filing):
+    (heading,) = [l for l in _aggregate_lines(f3x_filing) if l.startswith("TOP 20 CONTRIBUTIONS")]
+    assert "all 2 records shown" in heading

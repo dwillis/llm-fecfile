@@ -97,3 +97,86 @@ def test_committee_filings_delegates_to_fec_api(monkeypatch):
     result = json.loads(fec.committee_filings("C00089482", form_type="F3X"))
     assert result == [{"file_number": 123}]
     assert captured["args"] == ("C00089482", "F3X", 10)
+
+
+def test_shared_expenses_sorted_and_filtered(patch_get_filing, shared_expense_filing):
+    patch_get_filing["1234567"] = shared_expense_filing
+    fec = tools.FEC()
+    (top,) = json.loads(fec.shared_expenses("1234567", n=1))
+    assert top == {
+        "recipient": "NationBuilder",
+        "amount": 4398.97,
+        "federal_share": 659.85,
+        "purpose": "Software",
+        "date": "2025-05-30",
+    }
+    (match,) = json.loads(fec.shared_expenses("1234567", keyword="PRINTING"))
+    assert match["recipient"] == "Deseret News"
+
+
+@pytest.mark.parametrize(
+    "filters,expected",
+    [
+        ({}, ["Utah State Tax Check Off", "Adams, Gregory"]),
+        ({"state": "va"}, ["Adams, Gregory"]),
+        ({"name": "gregory adams"}, ["Adams, Gregory"]),
+        ({"city": "salt lake"}, ["Utah State Tax Check Off"]),
+        ({"max_amount": 1650}, ["Adams, Gregory"]),
+        ({"min_amount": 1650.01}, ["Utah State Tax Check Off"]),
+        ({"start_date": "2025-05-14", "end_date": "2025-05-14"}, ["Utah State Tax Check Off"]),
+        ({"state": "VA", "min_amount": 5000}, []),
+    ],
+)
+def test_search_contributions_filters(patch_get_filing, f3x_filing, filters, expected):
+    patch_get_filing["1234567"] = f3x_filing
+    result = json.loads(tools.FEC().search_contributions("1234567", **filters))
+    assert [r["contributor"] for r in result["records"]] == expected
+    assert result["matches"] == len(expected)
+    assert result["total"] == sum(r["amount"] for r in result["records"])
+
+
+def test_search_payments_covers_schedules_b_and_h4(patch_get_filing, shared_expense_filing):
+    patch_get_filing["1234567"] = shared_expense_filing
+    result = json.loads(tools.FEC().search_payments("1234567", min_amount=1000))
+    assert [(r["recipient"], r["schedule"]) for r in result["records"]] == [
+        ("NationBuilder", "H4"),
+        ("Deseret News", "H4"),
+        ("Trump National Doral Hotel", "B"),
+    ]
+
+
+def test_search_payments_filters_by_purpose(patch_get_filing, shared_expense_filing):
+    patch_get_filing["1234567"] = shared_expense_filing
+    result = json.loads(tools.FEC().search_payments("1234567", purpose="software"))
+    assert [r["recipient"] for r in result["records"]] == ["NationBuilder", "Google"]
+
+
+def test_search_payments_covers_independent_expenditures(patch_get_filing, f24_filing):
+    patch_get_filing["1234567"] = f24_filing
+    result = json.loads(tools.FEC().search_payments("1234567", recipient="tko"))
+    (record,) = result["records"]
+    assert (record["schedule"], record["date"]) == ("E", "2026-07-01")
+    assert record["candidate"] == "EL-SAYED, ABDUL"
+    assert record["support_oppose"] == "S"
+
+
+def test_search_reports_records_beyond_the_limit(patch_get_filing, f3x_filing):
+    f3x_filing["itemizations"]["Schedule A"] *= 200  # 400 records
+    patch_get_filing["1234567"] = f3x_filing
+    result = json.loads(tools.FEC().search_contributions("1234567"))
+    assert len(result["records"]) == 200
+    assert result["matches"] == 400
+    assert result["not_shown"] == 200
+
+
+def test_search_rejects_unreadable_dates(patch_get_filing, f3x_filing):
+    patch_get_filing["1234567"] = f3x_filing
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        tools.FEC().search_contributions("1234567", start_date="May 31")
+
+
+def test_search_limit_returns_the_largest_records(patch_get_filing, shared_expense_filing):
+    patch_get_filing["1234567"] = shared_expense_filing
+    result = json.loads(tools.FEC().search_payments("1234567", limit=1))
+    assert [r["recipient"] for r in result["records"]] == ["NationBuilder"]
+    assert (result["matches"], result["not_shown"]) == (5, 4)

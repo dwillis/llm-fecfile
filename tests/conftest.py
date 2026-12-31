@@ -134,3 +134,45 @@ def f24_filing():
             ]
         },
     }
+
+
+@pytest.fixture
+def shared_expense_filing(f3x_filing):
+    """An F3X with H4 shared expenses and a debt. fecfile leaves H4 amounts
+    as strings and H4 dates as YYYYMMDD, unlike Schedules A and B."""
+    f3x_filing["itemizations"]["H4"] = [
+        {
+            "payee_organization_name": "Google",
+            "total_amount": "250.88",
+            "federal_share": "37.63",
+            "nonfederal_share": "213.25",
+            "expenditure_date": "20250502",
+            "expenditure_purpose_description": "Software",
+        },
+        {
+            "payee_organization_name": "NationBuilder",
+            "total_amount": "4398.97",
+            "federal_share": "659.85",
+            "nonfederal_share": "3739.12",
+            "expenditure_date": "20250530",
+            "expenditure_purpose_description": "Software",
+        },
+        {
+            "payee_organization_name": "Deseret News",
+            "total_amount": "4372.55",
+            "federal_share": "655.88",
+            "nonfederal_share": "3716.67",
+            "expenditure_date": "20250513",
+            "expenditure_purpose_description": "Convention program printing",
+        },
+    ]
+    f3x_filing["itemizations"]["Schedule D"] = [
+        {
+            "creditor_organization_name": "",
+            "creditor_last_name": "Jones",
+            "creditor_first_name": "Maike",
+            "purpose_of_debt_or_obligation": "Payroll",
+            "balance_at_close_this_period": 7333.34,
+        }
+    ]
+    return f3x_filing
