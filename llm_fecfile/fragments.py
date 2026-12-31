@@ -9,6 +9,16 @@ MAX_ITEMS_PER_SCHEDULE = 200
 SCHEDULE_ALIASES = {"sa": "Schedule A", "sb": "Schedule B", "se": "Schedule E"}
 VALID_VARIANTS = {"summary", "full", *SCHEDULE_ALIASES}
 
+RESPONSE_STYLE = [
+    "When responding about this FEC filing:",
+    "- Start with your best judgment about whether this filing has unusual aspects "
+    "(no activity is not unusual)",
+    "- Avoid excessive use of asterisks or bold text",
+    "- Write in a simple, direct style",
+    "- Group related information together in coherent sections",
+    "- Don't provide a summary at the end",
+]
+
 
 def parse_argument(argument):
     """Split a fragment loader argument like '1896830/summary' into
@@ -143,17 +153,10 @@ def fec_fragment_loader(argument):
     analysis_text = []
 
     analysis_text.append("=== RESPONSE STYLE INSTRUCTIONS ===")
-    analysis_text.append("When responding about this FEC filing:")
-    analysis_text.append(
-        "- Start with your best judgment about whether this filing has unusual aspects "
-        "(no activity is not unusual)"
-    )
-    analysis_text.append("- Avoid excessive use of asterisks or bold text")
-    analysis_text.append("- Write in a simple, direct style")
-    analysis_text.append("- Group related information together in coherent sections")
-    analysis_text.append("- Don't provide a summary at the end")
+    analysis_text.extend(RESPONSE_STYLE)
 
     analysis_text.append("\n=== FEC FILING ANALYSIS INSTRUCTIONS ===")
+    analysis_text.append(f"FILING ID: {filing_id}")
     analysis_text.append(f"FORM TYPE: {form_type} (base form: {base_form})")
 
     guidance = _form_specific_guidance(base_form, filing_info)
@@ -217,6 +220,13 @@ def fec_fragment_loader(argument):
             analysis_text.append("Schedule C (loans received)")
         if "Schedule D" in itemizations:
             analysis_text.append("Schedule D (debts and obligations)")
+        if "H4" in itemizations:
+            analysis_text.append(
+                "Schedule H4 (operating expenses shared between federal and nonfederal "
+                "accounts; these payments are not repeated on Schedule B) - "
+                "payee_organization_name; total_amount; federal_share; nonfederal_share; "
+                "expenditure_purpose_description; expenditure_date"
+            )
         analysis_text.append(
             "For exact-match filters (e.g. 'contributions from California'), match "
             "contributor_state/candidate_state exactly."
